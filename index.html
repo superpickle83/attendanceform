@@ -1,9 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
+  VERSION: December 15, 3:15 PM, for attendance.deerkilldaycamp.com (connected to the live web app)
+
   DEERKILL CAMPER ATTENDANCE & TRANSPORTATION FORM
-  1. Paste your Apps Script web app address into API_URL, below.
-  2. Until then, or at any address other than superpickle83.github.io, this page only runs in practice mode.
+  1. API_URL, below, holds the Apps Script web app address. It is already filled in.
+  2. If it's ever blank, or the page is anywhere other than GitHub Pages or a deerkilldaycamp.com address, this page only runs in practice mode.
 
   PRACTICE SIGN-IN for directors and office staff (works on the live form too):
      Email:   practice@deerkilldaycamp.com
@@ -169,9 +171,10 @@
 // ── CAMP SETTINGS ────────────────────────────────────────
 // Paste your web app address between the quotes. It ends in /exec
 const API_URL='https://script.google.com/macros/s/AKfycbzmbi9zaw6Vch_Vy2i78CKLeYz1MckZOflo-hq0IyCu9bQqmGjr_R8VGk2_jwJIAz-F/exec';
-const LIVE_HOST='superpickle83.github.io';
+// The real form runs on GitHub Pages or a deerkilldaycamp.com address. Anywhere else is practice only.
+const LIVE=/\.github\.io$|(^|\.)deerkilldaycamp\.com$/.test(location.hostname);
 const PRACTICE_EMAIL='practice@deerkilldaycamp.com';
-const PRACTICE=!API_URL||location.hostname!==LIVE_HOST||new URLSearchParams(location.search).has('practice');
+const PRACTICE=!API_URL||!LIVE||new URLSearchParams(location.search).has('practice');
 
 const PHONE='845-354-1466';
 let CLOSE=13*60;                        // 1:00 PM, in minutes after midnight
@@ -560,7 +563,7 @@ $('asTime').onchange=e=>{
   const go=new URLSearchParams(location.search).has('go');
   if(PRACTICE){
     $('practiceBar').hidden=false;
-    if(API_URL&&location.hostname===LIVE_HOST){$('leavePractice').hidden=false;$('leavePractice').href=location.pathname;}
+    if(API_URL&&LIVE){$('leavePractice').hidden=false;$('leavePractice').href=location.pathname;}
     const saved=store.get();
     if(go&&!PEOPLE[saved]){$('asWho').value=email=$('email').value=PRACTICE_EMAIL;openCode();}
     else if(PEOPLE[saved]){email=$('asWho').value=saved;openHome();}
