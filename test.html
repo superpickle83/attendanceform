@@ -41,6 +41,7 @@
   p + p { margin-top:8px; } .muted { color:var(--muted); font-size:16px; }
   .must { background:#fff3d1; border:2px solid #b07a00; border-radius:14px; padding:12px 14px; } .must b { display:block; font-size:18px; line-height:1.3; margin-bottom:4px; }
   .spin { width:44px; height:44px; margin:10px auto 16px; border:5px solid var(--line); border-top-color:var(--purple); border-radius:50%; animation:spin 1s linear infinite; } @keyframes spin { to { transform:rotate(360deg); } } @media (prefers-reduced-motion:reduce) { .spin { animation-duration:4s; } }
+  .tools { display:flex; justify-content:space-between; align-items:center; gap:8px; } .tools h3 { margin:0; } .tools .link { padding:8px; }
   .steps { padding-left:22px; } .steps li { margin-top:6px; } .steps a { color:var(--purple); font-weight:700; } #codeTo { overflow-wrap:anywhere; }
   .gap { margin-top:18px; } a[href^="tel:"] { white-space:nowrap; } p a { color:var(--purple); font-weight:700; }
   input[type=text],input[type=email],select,textarea { width:100%; min-height:52px; padding:12px 14px; background:#fdfcff; border:1.5px solid var(--line); border-radius:12px; font-size:17px; }
@@ -134,6 +135,7 @@
   </div>
 
   <div class="screen" id="s-form" tabindex="-1" hidden>
+    <p class="muted" id="formStep" style="padding:4px 2px 10px;font-weight:700"></p>
     <div id="formClosed"></div>
     <section id="f-kids"><h2 id="kidsTitle">Which camper?</h2><div class="err" role="alert" hidden></div><div id="kids" role="group" aria-labelledby="kidsTitle"></div></section>
     <section id="f-type"><h2 id="typeTitle">What's changing?</h2><div class="err" role="alert" hidden></div><div id="types" role="radiogroup" aria-labelledby="typeTitle"></div></section>
@@ -148,8 +150,11 @@
   </div>
 
   <div class="screen" id="s-review" tabindex="-1" hidden>
-    <section><h2 id="rTitle"></h2><div id="rList"></div><div id="rSkipped"></div><div class="note" id="rDetails"></div><p class="muted gap" id="rWho"></p><div id="rMsg" role="alert"></div></section>
-    <div class="action"><button class="primary" id="send"></button><button class="secondary" id="backToForm">Change</button></div>
+    <h2 id="rTitle" style="padding:4px 2px 8px"></h2>
+    <div id="rList"></div>
+    <p class="muted" id="rWho" style="padding:0 2px 12px"></p>
+    <div id="rMsg" role="alert"></div>
+    <div class="action"><button class="primary" id="send"></button><button class="secondary" id="addMore">Add another change</button><button class="secondary" id="rBack">Back to my campers</button></div>
   </div>
 
   <div class="screen" id="s-done" tabindex="-1" hidden>
@@ -163,7 +168,7 @@
 <script>
 // ── CAMP SETTINGS ────────────────────────────────────────
 // Paste your web app address between the quotes. It ends in /exec
-const API_URL='https://script.google.com/macros/s/AKfycbzUwPRS_rJ0Br2L5HldLLik4Y5cfR2wDnWQ5XiWrFCSMSBSakaB3T19aniEQ-TRqcJQpw/exec';
+const API_URL='https://script.google.com/macros/s/AKfycbzmbi9zaw6Vch_Vy2i78CKLeYz1MckZOflo-hq0IyCu9bQqmGjr_R8VGk2_jwJIAz-F/exec';
 const LIVE_HOST='superpickle83.github.io';
 const PRACTICE_EMAIL='practice@deerkilldaycamp.com';
 const PRACTICE=!API_URL||location.hostname!==LIVE_HOST||new URLSearchParams(location.search).has('practice');
@@ -273,7 +278,8 @@ const nowMin=()=>{const [h,m]=campClock().slice(11).split(':').map(Number);retur
 const isCampDay=iso=>iso!==HOLIDAY&&DAYS.some(d=>d.iso===iso);
 // open: before 1:00 PM. closed: after 1:00, and camp is still on. over: today is finished.
 // Nothing can be entered for today once it isn't open.
-function todayState(){if(!isCampDay(today()))return 'none';const m=nowMin();return m<CLOSE?'open':m<(isLate(today())?LATE_END:DAY_END)?'closed':'over';}
+let closedOn=''; // set when the server says today has closed, even if this phone's clock is behind
+function todayState(){if(!isCampDay(today()))return 'none';const m=nowMin();return m<CLOSE&&closedOn!==today()?'open':m<(isLate(today())?LATE_END:DAY_END)?'closed':'over';}
 
 // ── HELPERS ──────────────────────────────────────────────
 const $=id=>document.getElementById(id);
@@ -341,7 +347,7 @@ async function openHome(){
   const got=await api.load(email);
   if(got.signedOut){signInAgain();return;}
   if(got.error){$('problemText').textContent=got.offline?'Check your internet connection and try again.':got.error;show('problem');return;}
-  me=got;email=got.email||email;loadedAt=Date.now();
+  closedOn='';me=got;email=got.email||email;loadedAt=Date.now();
   $('homeWho').textContent='Signed in as '+email;
   $('homeClosed').replaceChildren(...(todayState()==='closed'?[closedBox()]:[]));
   $('myTitle').textContent=me.kids.length>1?'Your campers':'Your camper';
@@ -353,9 +359,24 @@ async function openHome(){
   $('changeHelp').hidden=!up.length;
   show('home');
 }
-$('startReport').onclick=()=>{Object.assign(f,{kids:me.kids.length===1?[me.kids[0].id]:[],type:'',dates:[],time:'',lateTime:'',person:'',reason:'',other:''});['person','otherReason'].forEach(i=>$(i).value='');['kids','type','dates','time','late','person','reason'].forEach(i=>setErr(i));$('dayMsg').replaceChildren();render();show('form');};
+// A parent can send up to three different changes together
+const MAX_CHANGES=3;
+let batch=[],editing=-1;   // the changes waiting on the review screen, and which one is being edited
+function openForm(i){
+  editing=i;
+  Object.assign(f,i<0?{kids:me.kids.length===1?[me.kids[0].id]:[],type:'',dates:[],time:'',lateTime:'',person:'',reason:'',other:''}:copy(batch[i]));
+  $('person').value=f.person;$('otherReason').value=f.other;
+  FIELDS.forEach(k=>setErr(k));$('dayMsg').replaceChildren();
+  const n=i<0?batch.length+1:i+1;
+  $('formStep').hidden=!batch.length;$('formStep').textContent=(i<0?'Adding':'Editing')+' change '+n+'. You can send up to '+MAX_CHANGES+' together.';
+  $('cancelForm').textContent=batch.length?'Back to review':'Back to my campers';
+  render();show('form');
+}
+$('startReport').onclick=()=>{batch=[];openForm(-1);};
 
 // ── FORM ─────────────────────────────────────────────────
+const FIELDS=['kids','type','dates','time','late','person','reason'];
+const copy=c=>({...c,kids:[...c.kids],dates:[...c.dates]});
 // A pick-up can cover late nights and regular days together, so each gets its own time menu
 const lateDates=()=>f.type==='pickup'?f.dates.filter(isLate):[], regDates=()=>f.dates.filter(d=>!lateDates().includes(d));
 const needTime=()=>!!TYPES[f.type].times&&(!f.dates.length||regDates().length>0);
@@ -427,64 +448,91 @@ $('lateTime').onchange=e=>{f.lateTime=e.target.value;render();};
 $('reason').onchange=e=>{f.reason=e.target.value;render();if(f.reason==='Other')$('otherReason').focus();};
 $('person').oninput=e=>{f.person=e.target.value;if(!problems().person)setErr('person');};
 $('otherReason').oninput=e=>{f.other=e.target.value;if(!problems().reason)setErr('reason');};
-$('cancelForm').onclick=()=>openHome();
+$('cancelForm').onclick=()=>batch.length?openReview():openHome();
 $('review').onclick=()=>{
   render();const p=problems(),ids=Object.keys(p);ids.forEach(i=>setErr(i,p[i]));
   if(ids.length){const s=$('f-'+ids[0]);s.scrollIntoView({block:'start'});const x=s.querySelector('input:not([hidden]),select,.pick,.day:not(.off)');if(x)x.focus({preventScroll:true});return;}
+  if(editing>=0)batch[editing]=copy(f);else if(batch.length<MAX_CHANGES)batch.push(copy(f));
   openReview();
 };
 
 // ── REVIEW ───────────────────────────────────────────────
 let rows=[],sendId='';
+// Turns one change into rows, one per camper per day, and says what can't be sent and why
+function rowsFor(c,n,earlier){
+  const out=[],skipped=[],reason=TYPES[c.type].reasons?(c.reason==='Other'?c.other.trim():c.reason):'';let closed=false;
+  c.dates.forEach(date=>c.kids.forEach(id=>{
+    if(date===today()&&todayState()!=='open'){closed=true;return;}
+    const k=kid(id),who=first(k.name)+', '+fmt(date,{weekday:'long',month:'long',day:'numeric'}),same=e=>e.kid===id&&e.date===date;
+    const on=me.entries.filter(same),here=earlier.filter(same);
+    if(!k.weeks.includes(DAYS.find(d=>d.iso===date).week))skipped.push(who+': not enrolled that week.');
+    else if(on.some(e=>e.type===c.type))skipped.push(who+': this change is already on file. To update it, call '+PHONE+'.');
+    else if(on.some(e=>e.type==='absence'))skipped.push(who+': already marked absent. If plans changed, call '+PHONE+'.');
+    else if(c.type==='absence'&&on.some(e=>TYPES[e.type]))skipped.push(who+': a '+(on.some(e=>e.type==='pickup')?'pick-up':'drop-off')+' is already on file. To change it to an absence, call '+PHONE+'.');
+    else if(here.some(e=>e.type===c.type||e.type==='absence'||c.type==='absence'))skipped.push(who+': doesn\'t fit with change '+(here[0].n+1)+' for the same day. Edit or remove one of them.');
+    else out.push({n,kid:id,type:c.type,date,time:c.type==='pickup'&&isLate(date)?c.lateTime:c.time,person:c.type==='pickup'?c.person.trim():'',reason});
+  }));
+  return{rows:out,skipped,closed};
+}
+const CHANGE={absence:'Absence',dropoff:'Drop-off',pickup:'Pick-up'};
 function openReview(){
   sendId=Date.now().toString(36)+Math.random().toString(36).slice(2,10); // the same send is only ever saved once
-  const reason=TYPES[f.type].reasons?(f.reason==='Other'?f.other.trim():f.reason):'';
-  rows=[];const skipped=[];
-  f.dates.forEach(date=>f.kids.forEach(id=>{
-    const k=kid(id),who=first(k.name)+', '+fmt(date,{weekday:'long',month:'long',day:'numeric'}),on=me.entries.filter(e=>e.kid===id&&e.date===date);
-    const type=TYPES[f.type].value;
-    if(!k.weeks.includes(DAYS.find(d=>d.iso===date).week))skipped.push(who+': not enrolled that week.');
-    else if(on.some(e=>e.type===f.type))skipped.push(who+': this change is already on file. To update it, call '+PHONE+'.');
-    else if(on.some(e=>e.type==='absence'))skipped.push(who+': already marked absent. If plans changed, call '+PHONE+'.');
-    else if(f.type==='absence'&&on.length)skipped.push(who+': a '+(on[0].type==='pickup'?'pick-up':'drop-off')+' is already on file. To change it to an absence, call '+PHONE+'.');
-    else rows.push({kid:id,type:f.type,date,time:lateDates().includes(date)?f.lateTime:f.time,person:f.type==='pickup'?f.person.trim():'',reason});
+  rows=[];let closed=false;
+  $('rList').replaceChildren(...batch.map((c,i)=>{
+    const got=rowsFor(c,i,rows),box=el('section');rows=rows.concat(got.rows);closed=closed||got.closed;
+    const bar=el('div','tools'),links=el('div'),link=(text,fn)=>{const b=el('button','link ed',text);b.setAttribute('aria-label',text+' change '+(i+1));b.onclick=fn;links.append(b);};
+    link('Edit',()=>openForm(i));
+    if(batch.length>1)link('Remove',()=>{batch.splice(i,1);openReview();});
+    bar.append(el('h3','',(batch.length>1?(i+1)+'. ':'')+CHANGE[c.type]),links);box.append(bar,...group(got.rows));
+    const about=got.rows.length?[got.rows[0].person&&'Picking up: '+got.rows[0].person+' (photo ID needed)',got.rows[0].reason&&'Reason: '+got.rows[0].reason].filter(Boolean):[];
+    if(about.length){const d=el('div','note');about.forEach(x=>d.append(el('div','',x)));box.append(d);}
+    if(got.skipped.length){const w=el('div','note amber');w.append(el('strong','',got.rows.length?'These will be left out:':'This can\'t be sent:'));got.skipped.forEach(x=>w.append(el('div','',x)));box.append(w);}
+    if(got.closed&&!got.rows.length&&!got.skipped.length)box.append(el('p','muted','This was for today, so it was left out.'));
+    return box;
   }));
-  $('rTitle').textContent=rows.length?'Is this right?':'Nothing to send';
-  $('rList').replaceChildren(...group(rows));
-  $('rSkipped').replaceChildren();
-  if(skipped.length){const n=el('div','note amber');n.append(el('strong','',rows.length?'These will be left out:':'Here\'s why:'));skipped.forEach(s=>n.append(el('div','',s)));$('rSkipped').append(n);}
-  const d=$('rDetails');d.replaceChildren();d.hidden=!rows.length||!(rows[0].person||reason);
-  if(rows.length)[rows[0].person&&'Picking up: '+rows[0].person+' (photo ID needed)',reason&&'Reason: '+reason].filter(Boolean).forEach(x=>d.append(el('div','',x)));
-  $('rWho').textContent=rows.length?'We\'ll email a confirmation to the parent emails camp has on file.':'';
-  $('rMsg').replaceChildren();$('send').hidden=!rows.length;$('backToForm').textContent='Change';$('send').textContent=rows.length===1?'Yes, send this':'Yes, send all '+rows.length;
+  const using=new Set(rows.map(x=>x.n)).size;
+  $('rTitle').textContent=!rows.length?'Nothing to send':batch.length>1?'Are these right?':'Is this right?';
+  $('rWho').textContent=!rows.length?'':batch.length===MAX_CHANGES?'That\'s '+MAX_CHANGES+' changes, the most you can send together. After you send these, you can enter more.':'We\'ll email a confirmation to the parent emails camp has on file.';
+  $('rMsg').replaceChildren();
+  if(closed){const c=closedBox();c.querySelector('b').textContent='It\'s past 1:00 PM, so today\'s change wasn\'t sent';$('rMsg').append(c);}
+  $('send').hidden=!rows.length;$('send').textContent=using>1?'Yes, send all '+using+' changes':closed?'Send the future dates':'Yes, send this';
+  $('addMore').hidden=batch.length>=MAX_CHANGES;$('rBack').hidden=rows.length>0;
   show('review');
 }
+$('addMore').onclick=()=>openForm(-1);
+$('rBack').onclick=()=>openHome();
 function group(list){
   const key=r=>r.kid+'|'+r.time;
   return [...new Set(list.map(key))].sort((a,b)=>me.kids.findIndex(k=>a.startsWith(k.id+'|'))-me.kids.findIndex(k=>b.startsWith(k.id+'|'))).map(x=>{const mine=list.filter(r=>key(r)===x),d=el('div','entry');
     d.append(el('strong','',kid(mine[0].kid).name+': '+describe(mine[0])));mine.forEach(r=>d.append(el('div','',longDay(r.date)+(isLate(r.date)?' (late night)':''))));return d;});
 }
-$('backToForm').onclick=()=>{render();show('form');};
+const toMsg=()=>$('rMsg').scrollIntoView({block:'center'});
 $('send').onclick=async()=>{
   const r=await busy($('send'),'Sending…',()=>api.submit(email,rows));
-  if(r.closed){const c=closedBox();c.style.marginTop='12px';c.querySelector('b').textContent='It\'s past 1:00 PM, so this wasn\'t sent';$('rMsg').replaceChildren(c);$('send').hidden=true;$('backToForm').textContent=rows.some(x=>x.date!==today())?'Go back and send the future dates':'Go back';c.scrollIntoView({block:'center'});return;}
+  if(r.closed){closedOn=today();openReview();toMsg();return;}      // takes today out and says to call
   if(r.signedOut){signInAgain();return;}
+  if(r.conflict){const k=await api.load(email);if(k.kids)me=k;openReview();$('rMsg').replaceChildren(el('div','note red',r.error));toMsg();return;}
   if(r.error){
-    const m=el('div','note red',r.offline?'We couldn\'t confirm that this went through. Tap the button again. It won\'t be sent twice.':r.error);$('rMsg').replaceChildren(m);
-    if(r.conflict){$('send').hidden=true;$('backToForm').textContent='Go back';const k=await api.load(email);if(k.kids)me=k;}
-    m.scrollIntoView({block:'center'});return;
+    $('rMsg').replaceChildren(el('div','note red',r.offline?'We couldn\'t confirm that this went through. Tap the button again. It won\'t be sent twice.':r.error));
+    // It may already be saved, so the only choices are to send the same thing again or go and look
+    if(r.offline){document.querySelectorAll('#rList .ed').forEach(b=>b.hidden=true);$('addMore').hidden=true;$('rBack').hidden=false;}
+    toMsg();return;
   }
   openDone(r.emailed!==false);
 };
 
 // ── DONE ─────────────────────────────────────────────────
 function openDone(emailed){
-  $('dTitle').textContent=rows.length===1?'Camp has your change':'Camp has your '+rows.length+' changes';
+  const sent=[...new Set(rows.map(x=>x.n))];
+  $('dTitle').textContent=sent.length===1?'Camp has your change':'Camp has all '+sent.length+' changes';batch=[];
   $('dEmails').textContent=emailed?'A confirmation email is on its way. You can also take a screenshot of this page.':'This is saved, but we couldn\'t send the confirmation email. Please take a screenshot of this page.';
-  $('dList').replaceChildren(...group(rows));
-  $('dNext').textContent={absence:'We\'ll let your camper\'s counselor know. If plans change, please call '+PHONE+'.',
-    dropoff:'When you arrive, stay in your car. A staff member will sign your camper in. If your time changes by 30 minutes or more, please call '+PHONE+'.',
-    pickup:'When you arrive, stay in your car and have a photo ID ready. If your time changes by 30 minutes or more, please call '+PHONE+'.'}[f.type];
+  $('dList').replaceChildren(...sent.flatMap(n=>group(rows.filter(x=>x.n===n))));
+  const has=t=>rows.some(x=>x.type===t),late='If your time changes by 30 minutes or more, please call '+PHONE+'.';
+  $('dNext').replaceChildren(...[
+    has('absence')&&'We\'ll let your camper\'s counselor know about the absence. If plans change, please call '+PHONE+'.',
+    has('dropoff')&&'For drop-off, stay in your car when you arrive. A staff member will sign your camper in.',
+    has('pickup')&&'For pick-up, stay in your car when you arrive and have a photo ID ready.',
+    (has('dropoff')||has('pickup'))&&late].filter(Boolean).map(x=>el('p','',x)));
   // Practice view of what happens behind the scenes
   $('behindBox').hidden=!PRACTICE;if(!PRACTICE){show('done');return;}
   const b=$('behind');b.replaceChildren();
@@ -504,7 +552,7 @@ fill($('asWho'),'Try it as…',[['practice@deerkilldaycamp.com','Pat: two camper
 $('asTime').replaceChildren(...[['2027-07-13T08:15','Tue July 13, 8:15 AM'],['2027-07-13T11:40','Tue July 13, 11:40 AM'],['2027-07-13T13:30','Tue July 13, 1:30 PM'],['2027-07-13T17:30','Tue July 13, 5:30 PM'],['2027-07-22T08:15','Thu July 22, 8:15 AM (late night)'],['2027-07-22T17:30','Thu July 22, 5:30 PM (late night)'],['2027-07-10T13:00','Saturday, 1:00 PM'],['2027-06-14T10:00','June 14, before camp']].map(([v,t])=>{const o=el('option','',t);o.value=v;return o;}));
 $('asWho').onchange=e=>{if(!e.target.value)return;store.clear();me=null;email='';$('email').value=e.target.value;setErr('email');show('email');};
 $('asTime').onchange=e=>{
-  pretend=e.target.value;
+  pretend=e.target.value;closedOn='';
   // On the review screen the clock moves but the page doesn't, like a parent who waited too long
   if(screen==='home')openHome();else if(screen==='form')render();
 };
