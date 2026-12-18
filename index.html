@@ -221,7 +221,7 @@ const FILE=[
   {kid:'avery',type:'dropoff',date:'2027-07-20',time:'10:00',reason:'Appointment',by:'practice@deerkilldaycamp.com'},
   {kid:'casey',type:'absence',date:'2027-07-15',reason:'Family Trip',by:'office'},
   {kid:'jordan',type:'lastday',date:'2027-07-23',by:'office'},
-  {kid:'avery',type:'bus',date:'2027-07-21',by:'office'},
+  {kid:'avery',type:'bus',date:'2027-07-21',note:'AM on Bus 6 only',by:'office'},
   {kid:'robin',type:'pickup',date:'2027-07-14',time:'2:30 PM',person:'Quinn Placeholder',by:'quinn@example.com'},
 ];
 let pretend='2027-07-13T08:15',practiceTries=0;
@@ -236,7 +236,7 @@ const practiceApi={
     const kids=Object.keys(CAMPERS).filter(k=>CAMPERS[k].parents.includes(email)).map(k=>({id:k,name:CAMPERS[k].name,weeks:CAMPERS[k].weeks,days:CAMPERS[k].days,...(showGroupBus(CAMPERS[k])?{group:CAMPERS[k].group,bus:CAMPERS[k].bus}:{})}));
     // With a custody exception, each parent sees their own entries plus the office's
     const entries=FILE.filter(e=>CAMPERS[e.kid].parents.includes(email)&&(!CAMPERS[e.kid].separate||e.by===email||e.by==='office'));
-    return{name:PEOPLE[email],kids,entries:entries.map(e=>({...e,...(e.by==='office'?{reason:'',person:''}:{}),by:e.by==='office'?'the camp office':e.by===email?'you':PEOPLE[e.by]}))};
+    return{name:PEOPLE[email],kids,entries:entries.map(e=>({...e,...(e.by==='office'?{reason:'',person:'',note:e.type==='bus'?e.note:''}:{}),by:e.by==='office'?'the camp office':e.by===email?'you':PEOPLE[e.by]}))};
   },
   async submit(email,rows){
     await wait(700);
@@ -348,7 +348,7 @@ function signInAgain(){store.clear();token='';me=null;$('again').hidden=false;sh
 // ── HOME ─────────────────────────────────────────────────
 function describe(e){if(e.type==='lastday')return 'Last day at camp';if(e.type==='bus')return 'Different bus';
   return e.type==='absence'?'Absent all day':(e.type==='dropoff'?'Drop-off':'Pick-up')+(e.time?' at '+showTime(e.time):'');}
-function extra(e){return[e.person&&'Picked up by '+e.person,e.reason].filter(Boolean).join(' · ');}
+function extra(e){return[e.person&&'Picked up by '+e.person,e.reason,e.note].filter(Boolean).join(' · ');}
 let loadedAt=0;
 $('retry').onclick=()=>openHome();
 // A page left open shows fresh information when the parent comes back to it
