@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-  VERSION: December 15, 3:15 PM, for attendance.deerkilldaycamp.com (connected to the live web app)
+  VERSION: December 18, 9:30 AM, for attendance.deerkilldaycamp.com (connected to the live web app)
 
   DEERKILL CAMPER ATTENDANCE & TRANSPORTATION FORM
   1. API_URL, below, holds the Apps Script web app address. It is already filled in.
@@ -209,10 +209,10 @@ const CLOCK_NOON=12*60;
 // The real version answers these same four calls from the spreadsheet.
 const allWeeks=[1,2,3,4,5,6,7,8];
 const CAMPERS={
-  avery:{name:'Avery Sample',weeks:allWeeks,parents:['practice@deerkilldaycamp.com','chris@example.com']},
-  jordan:{name:'Jordan Sample',weeks:[1,2,3,4],parents:['practice@deerkilldaycamp.com','chris@example.com']},
-  casey:{name:'Casey Example',weeks:[1,2,3,6],days:['Tue','Wed','Thu'],parents:['morgan@example.com']},
-  robin:{name:'Robin Tester',weeks:allWeeks,parents:['taylor@example.com','quinn@example.com'],separate:true},
+  avery:{name:'Avery Sample',group:'Fawns',bus:['12','12','12','12'],weeks:allWeeks,parents:['practice@deerkilldaycamp.com','chris@example.com']},
+  jordan:{name:'Jordan Sample',group:'Bucks',bus:['7','7','7','21'],weeks:[1,2,3,4],parents:['practice@deerkilldaycamp.com','chris@example.com']},
+  casey:{name:'Casey Example',group:'Gazelles',bus:['30','30','30','30'],weeks:[1,2,3,6],days:['Tue','Wed','Thu'],parents:['morgan@example.com']},
+  robin:{name:'Robin Tester',group:'Harts',bus:['','','',''],weeks:allWeeks,parents:['taylor@example.com','quinn@example.com'],separate:true},
 };
 const PEOPLE={'practice@deerkilldaycamp.com':'Pat','chris@example.com':'Chris','morgan@example.com':'Morgan','taylor@example.com':'Taylor','quinn@example.com':'Quinn'};
 const FILE=[
@@ -225,13 +225,15 @@ const FILE=[
   {kid:'robin',type:'pickup',date:'2027-07-14',time:'2:30 PM',person:'Quinn Placeholder',by:'quinn@example.com'},
 ];
 let pretend='2027-07-13T08:15',practiceTries=0;
+// Same rule as the real script: group and bus from June 20 (first week 1-4) or July 19 (first week 5-8)
+const showGroupBus=c=>c.weeks.length>0&&today()>=(Math.min(...c.weeks)<=4?'2027-06-20':'2027-07-19');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const practiceApi={
   async sendCode(){await wait(400);practiceTries=0;return{ok:true};},
   async signIn(email,code){await wait(400);if(++practiceTries>5)return{error:'Too many tries. Please send a new code.'};return code==='123456'&&PEOPLE[email]?{ok:true}:{error:'That code didn\'t work. Check the newest email from camp, or send a new code.'};},
   async load(email){
     await wait(250);
-    const kids=Object.keys(CAMPERS).filter(k=>CAMPERS[k].parents.includes(email)).map(k=>({id:k,name:CAMPERS[k].name,weeks:CAMPERS[k].weeks,days:CAMPERS[k].days}));
+    const kids=Object.keys(CAMPERS).filter(k=>CAMPERS[k].parents.includes(email)).map(k=>({id:k,name:CAMPERS[k].name,weeks:CAMPERS[k].weeks,days:CAMPERS[k].days,...(showGroupBus(CAMPERS[k])?{group:CAMPERS[k].group,bus:CAMPERS[k].bus}:{})}));
     // With a custody exception, each parent sees their own entries plus the office's
     const entries=FILE.filter(e=>CAMPERS[e.kid].parents.includes(email)&&(!CAMPERS[e.kid].separate||e.by===email||e.by==='office'));
     return{name:PEOPLE[email],kids,entries:entries.map(e=>({...e,...(e.by==='office'?{reason:'',person:''}:{}),by:e.by==='office'?'the camp office':e.by===email?'you':PEOPLE[e.by]}))};
@@ -300,6 +302,12 @@ function enrolled(w){
   return 'Enrolled week'+(w.length>1?'s ':' ')+listText(runs.flatMap(x=>x.length>2?[x[0]+'–'+x[x.length-1]]:x.map(String)));
 }
 // 3-day campers also see their days. They can still report a change for any day, since days get switched.
+// Lists each different bus once: "Bus 12", or "Buses 7 and 21" for a camper with two
+function busText(b){
+  const u=[...new Set((b||[]).filter(Boolean))];
+  return !u.length?'':u.length===1?'Bus '+u[0]:'Buses '+listText(u);
+}
+const groupBus=k=>[k.group&&'Group: '+k.group,busText(k.bus)].filter(Boolean).join('\n');
 const plan=k=>enrolled(k.weeks)+(k.days?'\n'+(k.days.length?k.days.length+' days a week: '+listText(k.days):'3-day camper, days not on file'):'');
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 function setErr(id,text){const f=$('f-'+id),e=f.querySelector('.err');e.textContent=text||'';e.hidden=!text;f.classList.toggle('bad',!!text);}
@@ -354,7 +362,7 @@ async function openHome(){
   $('homeWho').textContent='Signed in as '+email;
   $('homeClosed').replaceChildren(...(todayState()==='closed'?[closedBox()]:[]));
   $('myTitle').textContent=me.kids.length>1?'Your campers':'Your camper';
-  $('myKids').replaceChildren(...me.kids.map(k=>{const d=el('div','entry');d.append(el('strong','',k.name),el('div','muted plan',plan(k)));return d;}));
+  $('myKids').replaceChildren(...me.kids.map(k=>{const d=el('div','entry');d.append(el('strong','',k.name),el('div','muted plan',(groupBus(k)?groupBus(k)+'\n':'')+plan(k)));return d;}));
   const up=me.entries.filter(e=>e.date>=today()&&me.kids.some(k=>k.id===e.kid)).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.kid<b.kid?-1:1);
   $('upcoming').replaceChildren(...up.map(e=>{const d=el('div','entry');d.append(el('strong','',me.kids.find(k=>k.id===e.kid).name+': '+describe(e)),el('div','',longDay(e.date)+(isLate(e.date)?' (late night)':'')));
     const x=extra(e);if(x)d.append(el('div','muted',x));d.append(el('div','src','Entered by '+e.by));return d;}));
